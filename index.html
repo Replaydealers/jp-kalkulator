@@ -309,6 +309,12 @@
     </div>
     <div id="artikel_loading" style="display:none;margin-top:8px;font-size:13px;color:var(--muted);">Wird geladen…</div>
     <div id="artikel_error" style="display:none;margin-top:8px;font-size:13px;color:#A32D2D;">Artikel nicht gefunden.</div>
+    <form id="geraet_form" style="display:none;margin-top:12px;">
+      <div style="font-size:13px;color:var(--muted);margin-bottom:8px;">Für die Artikelsuche dieses Gerät einmal mit dem Passwort freischalten.</div>
+      <input type="text" id="geraet_name" placeholder="Name, z. B. iPhone Daniel" maxlength="40" autocomplete="off" required style="width:100%;height:44px;padding:0 12px;border:.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:16px;margin-bottom:8px;" />
+      <input type="password" id="geraet_passwort" placeholder="Passwort" autocomplete="current-password" required style="width:100%;height:44px;padding:0 12px;border:.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font-size:16px;margin-bottom:8px;" />
+      <button type="submit" id="geraet_btn" style="width:100%;height:44px;border:none;border-radius:8px;background:var(--green);color:#fff;font-size:15px;font-weight:600;cursor:pointer;">Freischalten</button>
+    </form>
     <div id="artikel_result" style="display:none;margin-top:10px;padding:10px 12px;background:var(--bg);border-radius:var(--radius-sm);">
       <div style="font-size:14px;font-weight:600;color:var(--text);" id="artikel_name">—</div>
       <div style="font-size:12px;color:var(--muted);margin-top:3px;" id="artikel_info">—</div>
@@ -512,26 +518,53 @@ function calc() {
   else { vd.textContent = 'Lohnt sich nicht'; vd.className = 'verdict no'; }
 }
 onJpyInput();
+// Zwischendienst (Google Cloud, Repo Replaydealers, cloud-run/hub-api). Nur er kennt die Schlüssel.
+// Hier niemals Schlüssel eintragen: diese Datei ist öffentlich.
+var HUB_API = 'https://hub-api-tgnv7rjusq-ey.a.run.app';
+var DEVICE_KEY = 'jp-kalkulator-geraet';
+function deviceToken() { try { return localStorage.getItem(DEVICE_KEY) || ''; } catch (e) { return ''; } }
+function artikelError(text) {
+  document.getElementById('artikel_loading').style.display = 'none';
+  document.getElementById('artikel_error').textContent = text;
+  document.getElementById('artikel_error').style.display = text ? '' : 'none';
+}
+function showUnlock(show) { document.getElementById('geraet_form').style.display = show ? '' : 'none'; }
+
+document.getElementById('geraet_form').addEventListener('submit', function(e) {
+  e.preventDefault();
+  var btn = document.getElementById('geraet_btn'), pw = document.getElementById('geraet_passwort');
+  btn.disabled = true; artikelError('');
+  fetch(HUB_API + '/geraet', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passwort: pw.value, name: document.getElementById('geraet_name').value, app: 'kalkulator' })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    btn.disabled = false;
+    if (!d.token) { artikelError((d.error && d.error.message) || 'Freischalten fehlgeschlagen'); return; }
+    try { localStorage.setItem(DEVICE_KEY, d.token); } catch (x) { artikelError('Dieses Gerät erlaubt kein Speichern (privater Modus?).'); return; }
+    pw.value = ''; showUnlock(false); searchArtikel();
+  }).catch(function() { btn.disabled = false; artikelError('Verbindungsfehler – kein Internet?'); });
+});
+
 function searchArtikel() {
   var nr = document.getElementById('artikel_nr').value.trim();
   if (!nr) return;
 
   document.getElementById('artikel_result').style.display = 'none';
-  document.getElementById('artikel_error').style.display = 'none';
+  artikelError('');
+  if (!deviceToken()) { showUnlock(true); return; }
   document.getElementById('artikel_loading').style.display = '';
 
-  var base = 'appwhhRzsznu1LTRX';
-  var table = 'Artikel_2026';
-  var token = 'patNPI9NMOZC3ZJgh.5815eddd9a34b7821d4eebcd67395c1707f49ac7bc12ecf1910e7f0ba38bd7ec';
-  var filter = encodeURIComponent('{ITEM_Artikelnummer}="' + nr + '"');
-  var url = 'https://api.airtable.com/v0/' + base + '/' + encodeURIComponent(table) + '?filterByFormula=' + filter + '&fields%5B%5D=ITEM_Artikel&fields%5B%5D=ITEM_EK_Preis&fields%5B%5D=ITEM_Mindest_VK&fields%5B%5D=ITEM_Status&maxRecords=1';
-
-  fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
+  fetch(HUB_API + '/artikel?nr=' + encodeURIComponent(nr), { headers: { 'Authorization': 'Bearer ' + deviceToken() } })
     .then(function(r) { return r.json(); })
     .then(function(data) {
+      if (data.error) {
+        if (data.error.type === 'GERAET_UNBEKANNT') { try { localStorage.removeItem(DEVICE_KEY); } catch (e) {} showUnlock(true); }
+        artikelError(data.error.message);
+        return;
+      }
       document.getElementById('artikel_loading').style.display = 'none';
       if (!data.records || data.records.length === 0) {
-        document.getElementById('artikel_error').style.display = '';
+        artikelError('Artikel nicht gefunden.');
         return;
       }
       var f = data.records[0].fields;
@@ -555,9 +588,7 @@ function searchArtikel() {
       }
     })
     .catch(function() {
-      document.getElementById('artikel_loading').style.display = 'none';
-      document.getElementById('artikel_error').textContent = 'Verbindungsfehler – kein Internet?';
-      document.getElementById('artikel_error').style.display = '';
+      artikelError('Verbindungsfehler – kein Internet?');
     });
 }
 
